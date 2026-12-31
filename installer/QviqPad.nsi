@@ -21,7 +21,7 @@ SetCompressor /SOLID lzma
  !define DIR "$LOCALAPPDATA\Programs\QviqPad"
  !define START "$SMPROGRAMS"
  !define DESK "$DESKTOP"
- OutFile "..\..\outputs\QviqPad-Setup-1.7.0-x64.exe"
+ OutFile "..\outputs\QviqPad-Setup-1.7.0-x64.exe"
 !endif
 !define CL "${ROOT}\Classes"
 !define CAP "${ROOT}\QviqPad\Capabilities"
