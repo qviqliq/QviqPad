@@ -1,0 +1,205 @@
+namespace qviqpad
+
+// Each byte indexes exactly one UTF-16 unit. Non-ASCII units are identifiers.
+// Styles: 0 default, 1 keyword, 2 string, 3 number, 4 comment,
+// 5 function, 6 type/builtin, 7 property/directive, 8 literal.
+fn highlight() needs { Win } {
+    let count = Win.syntax()
+    if count <= 0 { return }
+    let n = count.to_u64()
+    let src = std.bytes.Bytes.zeroed(n)
+    let lang = Win.lex_text(mut src.slice_mut(0,n))
+    if lang < 2 { return }
+    let tags = std.bytes.Bytes.zeroed(n)
+    tokenize(lang,src,mut tags.slice_mut(0,n))
+    Win.colors(tags)
+}
+
+fn peek_byte(s: [u8], i: u64) -> u8 {
+    if i < s.len() { s[i] } else { 0 }
+}
+
+fn digit(c: u8) -> bool { c >= '0' && c <= '9' }
+fn letter(c: u8) -> bool {
+    c >= 128 || c == '_' || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
+}
+
+fn member(word: [u8], words: [u8], fold: bool) -> bool {
+    let i: u64 = 0
+    while i < words.len() {
+        let j = words.find_byte(i,words.len(),32)
+        if j-i == word.len() {
+            let k: u64 = 0
+            while k < word.len() {
+                let c = word[k]
+                if fold && c >= 'A' && c <= 'Z' { c += 32 }
+                if c != words[i+k] { break }
+                k += 1
+            }
+            if k == word.len() { return true }
+        }
+        i = j+1
+    }
+    false
+}
+
+fn word_tag(lang: i32, w: [u8], after: u8) -> u8 {
+    if lang == 2 {
+        if member(w,"True False None Ellipsis NotImplemented",false) { return 8 }
+        if member(w,"and as assert async await break class continue def del elif else except finally for from global if import in is lambda nonlocal not or pass raise return try while with yield match case",false) { return 1 }
+        if member(w,"self cls int str float list range bool bytes bytearray complex dict tuple set object type super enumerate zip map filter open len print input abs sum min max sorted isinstance any all round reversed repr Exception ValueError TypeError RuntimeError",false) { return 6 }
+    } else if lang == 15 {
+        if member(w,"true false null",true) { return 8 }
+        if member(w,"select from where and or not in between is as join inner outer left right full on group by order asc desc having union distinct all limit offset insert into values delete update set like ilike case when then else end with over partition exists create alter drop table index view primary foreign key references constraint default begin commit rollback returning if coalesce",true) { return 1 }
+    } else {
+        if member(w,"true false null nil undefined NaN Infinity nullptr None NULL",false) { return 8 }
+        if lang == 14 { return 0 }
+        let keyword = match lang {
+            3 | 4 => member(w,"if else for while in do switch case break continue return default try catch finally throw new this class super static public private protected abstract interface extends implements import export enum const void async await yield as typeof instanceof let var function of delete debugger with get set from",false) || (lang == 4 && member(w,"type keyof is namespace declare readonly infer satisfies unknown never any",false)),
+            5 => member(w,"alignas alignof and asm auto bool break case catch char class concept const constexpr consteval constinit continue co_await co_return co_yield default delete do double else enum explicit export extern false final float for friend goto if inline int long mutable namespace new noexcept operator or override private protected public register requires return short signed sizeof static static_cast struct switch template this throw try typedef typename union unsigned using virtual void volatile while",false),
+            6 => member(w,"abstract as async await base bool break byte case catch char checked class const continue decimal default delegate do double else enum event explicit extern finally fixed float for foreach get goto if implicit in int interface internal is lock long namespace new object operator out override params partial private protected public readonly record ref return sealed set short sizeof stackalloc static string struct switch this throw try typeof uint ulong unchecked unsafe ushort using var virtual void volatile while yield",false),
+            7 => member(w,"as borrow break catch const continue defer else effect enum extern fails fn for if impl in is let loop match move mut namespace needs priv provide pub resume return service struct test trait type while",false),
+            8 => member(w,"abstract assert boolean break byte case catch char class const continue default do double else enum extends final finally float for if implements import instanceof int interface long native new package private protected public record return short static strictfp super switch synchronized this throw throws transient try var void volatile while",false),
+            9 => member(w,"break case chan const continue default defer else fallthrough for func go goto if import interface map package range return select struct switch type var",false),
+            10 => member(w,"as async await break const continue crate dyn else enum extern fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait type unsafe use where while yield",false),
+            11 => member(w,"auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while",false),
+            16 => member(w,"if else elif then fi for until while do done in case esac function return break continue export local declare source exit",false),
+            17 => member(w,"function param begin process end if else elseif switch foreach for in while do until try catch finally throw return break continue filter class enum using",true),
+            18 => member(w,"and break do else elseif end for function goto if in local not or repeat return then until while",false),
+            19 => member(w,"abstract and array as break callable case catch class clone const continue declare default die do echo else elseif empty endfor endforeach endif eval exit extends final finally fn for foreach function global goto if implements include include_once instanceof interface isset namespace new or private protected public require require_once return static switch throw trait try unset use var while yield",true),
+            20 => member(w,"as break class continue data do else fun for if in interface is object package return super this throw try typealias typeof val var when while import public private override protected internal suspend inline sealed enum companion abstract",false),
+            _ => false
+        }
+        if keyword { return 1 }
+        if member(w,"String Array Object Number Promise Date Math JSON Boolean Error RegExp Map Set Vec Option Result str bool char int float double number string boolean i8 i16 i32 i64 u8 u16 u32 u64 f32 f64 usize size_t",false) { return 6 }
+    }
+    if after == '(' { return 5 }
+    if w[0] >= 'A' && w[0] <= 'Z' { return 6 }
+    0
+}
+
+fn tokenize(lang: i32, s: [u8], mut tags: [u8]) {
+    let hash = lang == 2 || lang == 16 || lang == 17 || lang == 19
+    let slash = (lang >= 3 && lang <= 11) || lang == 13 || lang == 14 || lang == 19 || lang == 20
+    let i: u64 = 0
+    let inside = false
+    while i < s.len() {
+        let start = i
+        let c = s[i]
+        i += 1
+        let next = peek_byte(s,i)
+        let tag: u8 = 0
+        if lang == 12 && c == '<' && next == '!' && peek_byte(s,i+1) == '-' && peek_byte(s,i+2) == '-' {
+            tag = 4
+            i = s.find(i+3,s.len(),"-->")
+            if i < s.len() { i += 3 }
+        } else if lang == 12 && (c == '<' || c == '>') {
+            inside = c == '<'
+            tag = 1
+            if inside {
+                if next == '/' || next == '!' { i += 1 }
+                while i < s.len() && (letter(s[i]) || digit(s[i]) || s[i] == '-') { i += 1 }
+            }
+        } else if lang == 12 && !inside {
+            continue
+        } else if (hash && c == '#') || (slash && c == '/' && next == '/') || ((lang == 15 || lang == 18) && c == '-' && next == '-') {
+            tag = 4
+            while i < s.len() && s[i] != 13 && s[i] != 10 { i += 1 }
+        } else if ((slash || lang == 15) && c == '/' && next == '*') || (lang == 17 && c == '<' && next == '#') {
+            tag = 4
+            i += 1
+            if lang == 17 { i = s.find(i,s.len(),"#>") }
+            else { i = s.find(i,s.len(),"*/") }
+            if i < s.len() { i += 2 }
+        } else if c == 34 || c == 39 || c == 96 {
+            tag = 2
+            let triple = (lang == 2 || lang == 8 || lang == 20) && next == c && peek_byte(s,i+1) == c
+            if triple { i += 2 }
+            while i < s.len() {
+                let ch = s[i]
+                if !triple && c != 96 && (ch == 13 || ch == 10) { break }
+                i += 1
+                if ch == 92 && i < s.len() { i += 1 }
+                else if ch == c {
+                    if !triple { break }
+                    if peek_byte(s,i) == c && peek_byte(s,i+1) == c {
+                        i += 2
+                        break
+                    }
+                }
+            }
+            if lang == 14 {
+                let j = i
+                while peek_byte(s,j) == 32 || peek_byte(s,j) == 9 { j += 1 }
+                if peek_byte(s,j) == ':' { tag = 7 }
+            }
+        } else if digit(c) || (c == '.' && digit(next)) {
+            tag = 3
+            while i < s.len() {
+                let d = s[i]
+                if digit(d) || letter(d) || d == '.' { i += 1 }
+                else if (d == '-' || d == '+') && (s[i-1] == 'e' || s[i-1] == 'E') { i += 1 }
+                else { break }
+            }
+        } else if (c == '@' || c == 36 || c == '#') && letter(next) {
+            tag = 7
+            while i < s.len() && (letter(s[i]) || digit(s[i]) || s[i] == '.') { i += 1 }
+        } else if letter(c) {
+            while i < s.len() && (letter(s[i]) || digit(s[i]) || ((lang == 13 || lang == 12 || lang == 17) && s[i] == '-')) { i += 1 }
+            let j = i
+            while peek_byte(s,j) == 32 || peek_byte(s,j) == 9 { j += 1 }
+            let after = peek_byte(s,j)
+            if lang == 12 { tag = 7 }
+            else if lang == 13 { tag = if after == ':' { 7 } else { 6 } }
+            else if lang == 2 && (peek_byte(s,i) == 34 || peek_byte(s,i) == 39) && member(s[start..i],"f r b u fr rf br rb",true) { tag = 2 }
+            else if lang == 17 && s.find_byte(start,i,'-') < i { tag = 5 }
+            else { tag = word_tag(lang,s[start..i],after) }
+        }
+        if tag != 0 {
+            for j in start..i { tags[j] = tag }
+        }
+    }
+}
+
+fn has_color(lang: i32, s: [u8], pos: u64, tag: u8) -> bool {
+    let buf = std.bytes.Bytes.zeroed(s.len())
+    tokenize(lang,s,mut buf.slice_mut(0,s.len()))
+    buf.view_of()[pos] == tag
+}
+
+test "Python strings comments and names" {
+    assert has_color(2,"def hello():",0,1)
+    assert has_color(2,"def hello():",4,5)
+    assert has_color(2,"print(f'#') # 5",0,6)
+    assert has_color(2,"print(f'#') # 5",8,2)
+    assert has_color(2,"print(f'#') # 5",14,4)
+    assert has_color(2,"'''a\r#b''' + 1",5,2)
+    assert has_color(2,"'''a\r#b''' + 1",13,3)
+    assert has_color(2,"@property",1,7)
+    assert has_color(2,"gift",1,0)
+    assert has_color(2,"None",3,8)
+}
+
+test "language boundaries and unfinished input" {
+    assert has_color(3,"const x = 3",0,1)
+    assert has_color(3,"func",0,0)
+    assert has_color(4,"type",0,1)
+    assert has_color(5,"/* # */class",7,1)
+    assert has_color(6,"/*\r//",4,4)
+    assert has_color(7,"needs",0,1)
+    assert has_color(8,"final",0,1)
+    assert has_color(9,"func",0,1)
+    assert has_color(10,"impl",0,1)
+    assert has_color(11,"#include",0,7)
+    assert has_color(12,"<b id='x'>def",3,7)
+    assert has_color(12,"<!--x",4,4)
+    assert has_color(13,"color: red",0,7)
+    assert has_color(14,"{\"a\": false}",2,7)
+    assert has_color(15,"SeLeCt 1 -- comment",0,1)
+    assert has_color(16,"echo # ok",6,4)
+    assert has_color(17,"Write-Host 1",3,5)
+    assert has_color(18,"-- note",3,4)
+    assert has_color(19,"echo",0,1)
+    assert has_color(20,"fun f() //",9,4)
+}
+

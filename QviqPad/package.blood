@@ -1,0 +1,14 @@
+Package {
+    name: "qviqpad"
+    version: "1.7.0"
+    entry: "qviqpad.main"
+    ffi: Ffi {
+        symbols: ["bp_*"]
+        windows: Link {
+            c_sources: ["win32.c"]
+            libs: ["user32", "gdi32", "shell32", "comdlg32", "dwmapi", "advapi32", "comctl32", "winsqlite3", "crypt32", "winspool", "ole32"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+}
+

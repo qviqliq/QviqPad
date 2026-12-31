@@ -1,0 +1,30 @@
+namespace qviqpad
+
+// Open defaults to all files. New documents default to .txt.
+fn file_types() needs { Win } {
+    Win.add_filter("Все файлы (*.*)", "*.*")
+    Win.add_filter("Текстовые документы (*.txt)", "*.txt")
+    Win.add_filter("Python (*.py, *.pyw, *.pyi)", "*.py;*.pyw;*.pyi")
+    Win.add_filter("Blood (*.blood)", "*.blood")
+    Win.add_filter("JavaScript (*.js, *.jsx, *.mjs, *.cjs)", "*.js;*.jsx;*.mjs;*.cjs")
+    Win.add_filter("TypeScript (*.ts, *.tsx)", "*.ts;*.tsx;*.mts;*.cts")
+    Win.add_filter("HTML (*.html, *.htm)", "*.html;*.htm")
+    Win.add_filter("Стили CSS, Sass, Less", "*.css;*.scss;*.sass;*.less")
+    Win.add_filter("Веб-компоненты Vue и Svelte", "*.vue;*.svelte")
+    Win.add_filter("JSON (*.json, *.jsonc, *.jsonl)", "*.json;*.jsonc;*.jsonl")
+    Win.add_filter("XML и SVG", "*.xml;*.svg;*.xsl;*.xsd")
+    Win.add_filter("Конфигурация YAML и TOML", "*.yaml;*.yml;*.toml")
+    Win.add_filter("Настройки и окружение", "*.ini;*.cfg;*.conf;*.config;*.env;*.properties")
+    Win.add_filter("PowerShell (*.ps1, *.psm1, *.psd1)", "*.ps1;*.psm1;*.psd1")
+    Win.add_filter("Командные файлы Windows", "*.bat;*.cmd;*.vbs")
+    Win.add_filter("Сценарии оболочки", "*.sh;*.bash;*.zsh;*.fish")
+    Win.add_filter("C и C++", "*.c;*.cpp;*.cc;*.cxx;*.h;*.hpp;*.hh;*.hxx")
+    Win.add_filter("C# и .NET", "*.cs;*.csx;*.csproj;*.fs;*.vb")
+    Win.add_filter("Java и Kotlin", "*.java;*.kt;*.kts;*.gradle")
+    Win.add_filter("Rust и Go", "*.rs;*.go")
+    Win.add_filter("PHP, Ruby, Lua и Perl", "*.php;*.rb;*.lua;*.pl")
+    Win.add_filter("SQL (*.sql)", "*.sql")
+    Win.add_filter("Markdown и документация", "*.md;*.markdown;*.mdx;*.rst")
+    Win.add_filter("Табличные данные", "*.csv;*.tsv")
+    Win.add_filter("Журналы и текстовые файлы", "*.log;*.scp;*.wtx")
+}

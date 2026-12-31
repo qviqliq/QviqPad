@@ -1,0 +1,10 @@
+*.exe
+*.res
+*.obj
+*.pdb
+*.lib
+outputs/
+installer/types.nsh
+qa/
+tabqa/
+sessionqa-*/

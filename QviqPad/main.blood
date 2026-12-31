@@ -1,0 +1,345 @@
+namespace qviqpad
+
+// Win holds only native handles, Unicode paths, dialogs and the edit control.
+// Document state and command dispatch live in the Blood event loop.
+extern service Win {
+    fn init() -> i32 = "bp_init"
+    fn menu(id: i32, label: [u8]) = "bp_menu"
+    fn add_filter(label: [u8], pattern: [u8]) = "bp_filter"
+    fn syntax() -> i32 = "bp_syntax"
+    fn lex_text(mut dst: [u8]) -> i32 = "bp_lex_text"
+    fn colors(tags: [u8]) = "bp_colors"
+    fn next() -> i32 = "bp_next"
+    fn tab(op: i32, index: i32) -> i32 = "bp_tab"
+    fn session(op: i32) -> i32 = "bp_session"
+    fn read_endings(mut dst: [u8]) = "bp_read_endings"
+    fn remember(enc: i32, eol: i32, styles: [u8]) = "bp_remember"
+    fn ask(flags: i32, msg: [u8]) -> i32 = "bp_ask"
+    fn leave(allow_draft: i32) -> i32 = "bp_leave"
+    fn choose(save: i32) -> i32 = "bp_choose"
+    fn size() -> i32 = "bp_size"
+    fn read(mut dst: [u8]) -> i32 = "bp_read"
+    fn write(src: [u8]) -> i32 = "bp_write"
+    fn convert(mode: i32, src: [u8], mut dst: [u8]) -> i32 = "bp_convert"
+    fn set(src: [u8]) -> i32 = "bp_set"
+    fn get(mut dst: [u8]) -> i32 = "bp_get"
+    fn refresh(enc: i32, eol: i32, dirty: i32) = "bp_refresh"
+    fn action(id: i32) -> i32 = "bp_action"
+    fn search(mode: i32) -> i32 = "bp_search"
+}
+
+fn menus() needs { Win } {
+    Win.menu(0,"Файл")
+    Win.menu(1,"Новая вкладка\tCtrl+N")
+    Win.menu(2,"Новое окно\tCtrl+Shift+N")
+    Win.menu(3,"Открыть…\tCtrl+O")
+    Win.menu(4,"Сохранить\tCtrl+S")
+    Win.menu(5,"Сохранить как…\tCtrl+Shift+S")
+    Win.menu(-1,"")
+    Win.menu(6,"Печать…\tCtrl+P")
+    Win.menu(9,"Закрыть вкладку\tCtrl+W")
+    Win.menu(7,"Закрыть окно\tAlt+F4")
+    Win.menu(0,"Правка")
+    Win.menu(10,"Отменить\tCtrl+Z")
+    Win.menu(11,"Повторить\tCtrl+Y")
+    Win.menu(-1,"")
+    Win.menu(12,"Вырезать\tCtrl+X")
+    Win.menu(13,"Копировать\tCtrl+C")
+    Win.menu(14,"Вставить\tCtrl+V")
+    Win.menu(15,"Удалить\tDel")
+    Win.menu(16,"Выделить всё\tCtrl+A")
+    Win.menu(-1,"")
+    Win.menu(17,"Время и дата\tF5")
+    Win.menu(0,"Поиск")
+    Win.menu(20,"Найти…\tCtrl+F")
+    Win.menu(21,"Найти далее\tF3")
+    Win.menu(22,"Найти ранее\tShift+F3")
+    Win.menu(23,"Заменить…\tCtrl+H")
+    Win.menu(0,"Вид")
+    Win.menu(30,"Перенос по словам\tAlt+Z")
+    Win.menu(36,"Номера строк\tCtrl+L")
+    Win.menu(31,"Тёмная тема")
+    Win.menu(53,"Жидкое стекло")
+    Win.menu(39,"Подсветка синтаксиса")
+    Win.menu(32,"Шрифт…")
+    Win.menu(37,"Следующая вкладка\tCtrl+Tab")
+    Win.menu(38,"Предыдущая вкладка\tCtrl+Shift+Tab")
+    Win.menu(-1,"")
+    Win.menu(33,"Увеличить\tCtrl++")
+    Win.menu(34,"Уменьшить\tCtrl+−")
+    Win.menu(35,"Сбросить масштаб\tCtrl+0")
+    Win.menu(0,"Формат")
+    Win.menu(40,"UTF-8")
+    Win.menu(41,"UTF-8 с BOM")
+    Win.menu(42,"UTF-16 LE")
+    Win.menu(43,"UTF-16 BE")
+    Win.menu(44,"Windows-1251")
+    Win.menu(-1,"")
+    Win.menu(50,"Windows (CRLF)")
+    Win.menu(51,"Unix (LF)")
+    Win.menu(52,"Mac (CR)")
+}
+
+fn warn(msg: str) needs { Win } {
+    let _ = Win.ask(48,msg)
+}
+
+fn open_file(mut d: Document) needs { Win } {
+    let size = Win.size()
+    if size == -2 {
+        if Win.ask(36,"Файла нет. Начать новый документ с этим именем?") == 6 {
+            if Win.set(b"\0\0") == 1 {
+                d = blank()
+                let _ = Win.action(83)
+            }
+        }
+        return
+    }
+    if size == -3 {
+        warn("Файл больше 32 МБ. Откройте его в редакторе для больших файлов.")
+        return
+    }
+    if size < 0 { warn("Не удалось открыть файл. Проверьте путь и права доступа.") 
+        return }
+    let bytes = std.bytes.Bytes.zeroed(size.to_u64())
+    if Win.read(mut bytes.slice_mut(0,bytes.len())) == 0 {
+        warn("Не удалось прочитать файл целиком.")
+        return
+    }
+    let next_doc = blank()
+    let .Some(text) = decode(mut next_doc, bytes.view_of()) else {
+        warn("Файл содержит двоичные данные или повреждённый текст. Документ не изменён.")
+        return
+    }
+    if Win.set(text) != 1 {
+        warn("Не удалось загрузить весь текст. Документ не изменён.")
+        return
+    }
+    d = move next_doc
+    let _ = Win.action(83)
+}
+
+fn save(mut d: Document, save_as: bool) -> bool needs { Win } {
+    let length = Win.action(80)
+    if length < 0 { return false }
+    let text = std.bytes.Bytes.zeroed(length.to_u64()*2+4)
+    let count = Win.get(mut text.slice_mut(0,text.len()))
+    if count != length * 2 {
+        warn("Не удалось получить текст целиком. Сохранение отменено.")
+        return false
+    }
+    let data = restore(d,text.view_range(0,count.to_u64()))
+    let enc = d.encoding
+    let bytes = match encode(enc,data) {
+        .Some(v) => move v,
+        .None => {
+            if enc != 4 || Win.ask(36,"Есть символы, недоступные в Windows-1251. Сохранить в UTF-8?") != 6 { return false }
+            enc = 0
+            let .Some(v) = encode(0,data) else { return false }
+            move v
+        }
+    }
+    if bytes.len() > 33554432 {
+        warn("Документ превышает 32 МБ. Уменьшите размер перед сохранением.")
+        return false
+    }
+    if save_as || Win.action(81) == 0 {
+        if Win.choose(1) == 0 { return false }
+        let existing = Win.tab(3,0)
+        if existing >= 0 && existing != Win.tab(4,0) {
+            warn("Этот файл открыт в другой вкладке. Выберите другое имя.")
+            return false
+        }
+    } else if Win.action(82) != 0 {
+        if Win.ask(308,"Файл на диске изменён или удалён. Перезаписать его текущим текстом?") != 6 { return false }
+    }
+    if Win.write(bytes) == 0 {
+        warn("Не удалось записать файл. Проверьте права доступа и свободное место или выберите «Сохранить как».")
+        return false
+    }
+    d.encoding = enc
+    d.changed = false
+    let _ = Win.action(83)
+    true
+}
+
+fn can_leave(mut d: Document, allow_draft: i32) -> bool needs { Win } {
+    if !d.changed && Win.action(84) == 0 { return true }
+    match Win.leave(allow_draft) {
+        6 => save(mut d,false),
+        7 => {
+            if allow_draft == 1 { let _ = Win.session(11) }
+            true
+        },
+        100 => allow_draft == 1,
+        _ => false
+    }
+}
+
+fn find(mode: i32) needs { Win } {
+    if mode == 26 {
+        let n: u64 = 0
+        let _ = Win.action(86)
+        while Win.search(26) == 1 { n += 1 }
+        let _ = Win.action(87)
+        let _ = Win.ask(64,"Выполнено замен — $n")
+    } else {
+        let r = Win.search(mode)
+        if r == 0 { let _ = Win.ask(64,"Совпадений не найдено.") }
+        if r == -1 { let _ = Win.action(20) }
+    }
+}
+
+fn dispatch(mut d: Document, id: i32) needs { Win } {
+    match id {
+        4 | 5 => { let _ = save(mut d,id == 5) },
+        21 | 22 | 24 | 25 | 26 => find(id),
+        40 | 41 | 42 | 43 | 44 => {
+            if d.encoding != id-40 {
+                d.encoding = id-40
+                d.changed = true
+            }
+        },
+        50 | 51 | 52 => {
+            d.ending = id-50
+            d.endings = Vec.new<u8>()
+            d.changed = true
+        },
+        _ => { let _ = Win.action(id) }
+    }
+}
+
+fn refresh(d: Document) needs { Win } {
+    Win.remember(d.encoding,d.ending,d.endings)
+    Win.refresh(d.encoding,d.ending,if d.changed { 1 } else { 0 })
+}
+
+// Recover the unsaved buffer first. A clean file that changed on disk can then
+// be re-read. Failed reads leave the recovered text available as a draft.
+fn resume_tabs(mut docs: Vec<Document>, start: i32) -> bool needs { Win } {
+    let n = Win.session(0)
+    if n == -2 { return false }
+    if n <= 0 {
+        if start == 1 { open_file(mut docs[0]) }
+    } else {
+        for i in 0..n.to_u64() {
+            if i != 0 {
+                if Win.tab(1,0) < 0 { break }
+                docs.push(blank())
+            }
+            let result = Win.session(1)
+            if result < 0 { break }
+            let meta = Win.session(2)
+            let styles = std.bytes.Bytes.zeroed(Win.session(3).to_u64())
+            Win.read_endings(mut styles.slice_mut(0,styles.len()))
+            docs[i] = Document {
+                encoding: meta % 10
+                ending: (meta / 10) % 10
+                changed: meta >= 100
+                endings: styles.into_vec()
+            }
+            if result == 2 { open_file(mut docs[i]) }
+            refresh(docs[i])
+            let _ = Win.session(4)
+        }
+    }
+    let _ = Win.session(5)
+    true
+}
+
+fn close_window(mut docs: Vec<Document>, current: u64) -> bool needs { Win } {
+    // Defer all discards until every prompt and save has succeeded.
+    let allow_draft = Win.session(10)
+    for delta in 0..docs.len() {
+        let i = (current+delta)%docs.len()
+        if Win.tab(5,i.to_i32()) == 1 || docs[i].changed {
+            let _ = Win.tab(0,i.to_i32())
+            refresh(docs[i])
+            highlight()
+            if !can_leave(mut docs[i],allow_draft) { return false }
+            refresh(docs[i])
+        }
+    }
+    let _ = Win.tab(0,current.to_i32())
+    refresh(docs[current])
+    Win.session(7) == 1
+}
+
+fn process(mut docs: Vec<Document>, index: u64, id: i32) -> bool needs { Win } {
+    let count = docs.len()
+    if id == 7 { return !close_window(mut docs,index) }
+    if id == 37 || id == 38 || (id >= 1000 && id < 2000) {
+        let target = match id {
+            37 => (index+1)%count,
+            38 => (index+count-1)%count,
+            _ => (id-1000).to_u64()
+        }
+        if target < count { let _ = Win.tab(0,target.to_i32()) }
+    } else if id == 9 || (id >= 2000 && id < 3000) {
+        let target = if id == 9 { index } else { (id-2000).to_u64() }
+        if target >= count { return true }
+        let _ = Win.tab(0,target.to_i32())
+        refresh(docs[target])
+        highlight()
+        if can_leave(mut docs[target],0) {
+            if count == 1 { return Win.session(8) == 0 }
+            let _ = docs.try_remove(target)
+            let _ = Win.tab(2,if target < index { index.to_i32()-1 } else { index.to_i32() })
+        }
+    } else if id == 1 || id == 3 || id == 8 {
+        if id == 3 && Win.choose(0) == 0 { return true }
+        if id != 1 {
+            let existing = Win.tab(3,0)
+            if existing >= 0 {
+                let _ = Win.tab(0,existing)
+                return true
+            }
+        }
+        let reuse = id != 1 && Win.action(81)==0 && Win.action(84)==0 && Win.action(80)==0 && !docs[index].changed
+        if !reuse {
+            if Win.tab(1,0) < 0 {
+                warn("Не удалось создать вкладку. Закройте ненужные вкладки и повторите попытку.")
+                return true
+            }
+            docs.push(blank())
+        }
+        if id != 1 {
+            let dest = if reuse { index } else { count }
+            open_file(mut docs[dest])
+            if !reuse && Win.action(81) == 0 {
+                let _ = docs.try_pop()
+                let _ = Win.tab(2,index.to_i32())
+            }
+        }
+    } else {
+        dispatch(mut docs[index],id)
+    }
+    true
+}
+
+pub fn main() {
+    provide { Win } {
+        let start = Win.init()
+        if start < 0 { return }
+        menus()
+        file_types()
+        let docs = Vec.new<Document>()
+        docs.push(blank())
+        if !resume_tabs(mut docs,start) { return }
+        loop {
+            let index = Win.tab(4,0).to_u64()
+            refresh(docs[index])
+            let _ = Win.session(6)
+            highlight()
+            let id = Win.next()
+            while id == 90 {
+                highlight()
+                id = Win.next()
+            }
+            if id < 0 || !process(mut docs,index,id) { break }
+        }
+        let _ = Win.session(9)
+    }
+}
+
+
